@@ -125,6 +125,13 @@ SPECTACULAR_SETTINGS = {
     # Отдельные модели для запроса и ответа: у ответа есть поля только для чтения
     # (id, rating), которых в запросе нет.
     "COMPONENT_SPLIT_REQUEST": True,
+    # Одному и тому же набору статусов заказа drf-spectacular давал два имени
+    # (FromStatusEnum и ToStatusEnum), а имя status сталкивалось у Order.Status
+    # и Payment.Status. Явные имена убирают и столкновение, и лишние сущности в схеме.
+    "ENUM_NAME_OVERRIDES": {
+        "OrderStatusEnum": "orders.models.Order.Status",
+        "PaymentStatusEnum": "payments.models.Payment.Status",
+    },
 }
 
 # Сроки жизни токенов: короче access — безопаснее, но чаще обновлять.

@@ -36,6 +36,8 @@ urlpatterns = [
     # Вход по логину и паролю с выдачей пары токенов и их обновление.
     path("api/auth/token/", TokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("api/auth/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+    # Регистрация и «кто я» — то, чего не хватало React-клиенту.
+    path("api/", include("accounts.api")),
     path("api/", include("cart.api")),
     path("api/", include("orders.api")),
     path("accounts/", include("accounts.urls")),
