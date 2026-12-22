@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+env/
+
+# Django
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+media/
+*.log
+
+# Секреты: .env в репозиторий не коммитим
+.env
+.env.*
+!.env.example
+.env.prod
+!.env.prod.example
+
+# Стенд: закрытый ключ самоподписанного сертификата и резервные копии базы
+nginx/certs/
+backups/
+
+# Редакторы
+.idea/
+.vscode/
+*.swp
+
+# Служебное
+.tmp/
+pgdata/
+.pre-commit/
+.ruff_cache/
+.coverage
+htmlcov/

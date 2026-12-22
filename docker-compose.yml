@@ -1,0 +1,73 @@
+services:
+  db:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    restart: unless-stopped
+    build:
+      context: .
+      # Собираем этап dev многоэтапного Dockerfile: dev-зависимости есть,
+      # продакшен-сборка остаётся отдельным этапом.
+      target: dev
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      # Код монтируется с хоста: правки видны в контейнере без пересборки.
+      - .:/app
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Внутри compose база доступна по имени сервиса, поэтому localhost здесь не работает.
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # Письма уходят в Mailpit по имени сервиса, как и запросы к базе.
+      EMAIL_HOST: mailpit
+      EMAIL_PORT: 1025
+    depends_on:
+      db:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      # Веб-интерфейс почтовой ловушки: SMTP-порт 1025 наружу не публикуем.
+      - "8025:8025"
+
+  frontend:
+    # Своего Dockerfile нет: при разработке нужен только Node.js и смонтированный код.
+    image: node:24-slim
+    working_dir: /app
+    # npm ci ставит ровно то, что записано в package-lock.json.
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    environment:
+      # Изнутри сети compose Django доступен по имени сервиса, а не по localhost.
+      VITE_PROXY_TARGET: http://web:8000
+      VITE_USE_POLLING: ${VITE_USE_POLLING:-0}
+    ports:
+      # Без --host 0.0.0.0 Vite слушал бы только localhost внутри контейнера.
+      - "${FRONTEND_HOST_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/app
+      # Отдельный том для node_modules: пакеты с нативными частями (rolldown, oxlint,
+      # esbuild) собраны под конкретную ОС и не должны смешиваться с хостовыми.
+      - frontend_node_modules:/app/node_modules
+    depends_on:
+      - web
+
+volumes:
+  pgdata:
+  frontend_node_modules:
