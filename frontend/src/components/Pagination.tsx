@@ -1,4 +1,4 @@
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 
 import { pageNumbers } from '../lib/pagination'
 
@@ -12,6 +12,9 @@ export default function Pagination({
   hasNext: boolean
 }) {
   const [searchParams] = useSearchParams()
+  // Ссылки строятся от текущего адреса: один компонент годится и каталогу,
+  // и кабинету покупателя, и разделу менеджера.
+  const { pathname } = useLocation()
   const page = Number(searchParams.get('page') ?? '1')
   const pages = pageNumbers({ count, resultsOnPage, hasNext, currentPage: page })
   if (pages.length <= 1) return null
@@ -21,7 +24,7 @@ export default function Pagination({
     if (target === 1) next.delete('page')
     else next.set('page', String(target))
     const search = next.toString()
-    return search ? `/?${search}` : '/'
+    return search ? `${pathname}?${search}` : pathname
   }
 
   return (

@@ -503,6 +503,69 @@ docker compose exec web coverage report
 4. Заказ курьером без адреса через API отвечает 400 с понятным текстом, а не 500 от ограничения
    базы: проверка добавлена в сервис `place_order`.
 
+### API для SPA, JWT в браузере и панель менеджера (лабораторная №9)
+
+| Адрес | Требуемые права | Зачем SPA |
+|---|---|---|
+| `POST /api/auth/register/` | без аутентификации | регистрация покупателя; пароль проверяют те же валидаторы, что у страницы Django |
+| `GET /api/auth/me/` | вход обязателен | «кто я»: имя, почта и `is_manager`, посчитанный по праву `orders.change_order` |
+| `POST /api/cart/merge/` | вход обязателен | перенос гостевой корзины из localStorage: при входе по JWT сигнал `user_logged_in` не срабатывает |
+| `GET /api/cart/`, `POST /api/cart/items/`, `PATCH /api/cart/items/<product_id>/` | вход обязателен | позиция теперь отдаёт `slug`, `image` и `stock` — ссылку на товар, картинку и предел кнопки «+» |
+
+Что изменилось в API и схеме:
+
+1. Позиция корзины отдаёт `slug`, `image`, `stock`; количество и вариант принимаются
+   и телом, и параметром `?variant=`, как раньше.
+2. Заказ отдаёт `allowed_transitions` (переходы, доступные менеджеру, без «Оплачен» —
+   его ставит только шлюз) и `can_cancel` для покупателя: интерфейс не дублирует
+   автомат статусов из модели.
+3. `POST /api/orders/` без `delivery_method` отвечает **400**, а не 500: у поля есть
+   `default` в модели, поэтому ModelSerializer делал его необязательным, а
+   `place_order` падал с `TypeError`.
+4. Отмена менеджером требует комментарий: `POST /api/orders/<pk>/status/` со статусом
+   `cancelled` без причины — 400 (самостоятельное задание №3).
+5. Корзина и заказы переведены на `GenericAPIView`/`@extend_schema`, поэтому
+   `manage.py spectacular --validate --fail-on-warn` проходит без единого замечания;
+   контрактный тест в `orders/tests/test_spa_api.py` это стережёт.
+6. Список статусов получил явное имя в `ENUM_NAME_OVERRIDES`: одно перечисление
+   больше не называется `FromStatusEnum`/`ToStatusEnum`, а `Order.Status` и
+   `Payment.Status` не сталкиваются именами.
+
+Демо-данные для ручной проверки и e2e-тестов (в базе разработки):
+
+```bash
+docker compose exec web python manage.py setup_groups
+docker compose exec web python manage.py seed_catalog
+# buyer / buyer12345 и manager / manager12345 — покупатель и менеджер магазина,
+# промокоды STUDENT10 (действует) и EXPIRED5 (истёк)
+```
+
+Фронтенд (`frontend/`):
+
+* вход и регистрация — React Hook Form + Zod, ошибки DRF раскладываются по полям
+  (`src/lib/serverErrors.ts`), всё остальное попадает в `errors.root`;
+* JWT: `src/auth/tokens.ts` хранит пару в localStorage, `src/api/client.ts` обновляет
+  access одним запросом на всех (общий Promise) и повторяет исходный запрос;
+* корзина гостя — `src/cart/guestCart.ts` (localStorage + `useSyncExternalStore`),
+  при входе переносится на сервер; `src/cart/useCart.ts` даёт один интерфейс
+  гостю и вошедшему и меняет количество оптимистично с откатом при ошибке;
+* защита маршрутов — в загрузчиках (`requireUser`, `requireManager`);
+  раздел менеджера грузится лениво, покупателю его код не скачивается;
+* заказы: кабинет с постраничным выводом, карточка заказа с историей и отменой
+  по `can_cancel`; панель менеджера — фильтр по статусу в адресе, кнопки по
+  `allowed_transitions` и модальное окно с причиной отмены (Escape закрывает,
+  фокус возвращается на кнопку).
+
+Тесты фронтенда:
+
+```bash
+docker compose exec frontend npm test        # Vitest: 36 тестов
+docker compose exec frontend npm run e2e     # Playwright: браузер ставится npx playwright install chromium
+```
+
+E2E-тесты идут против запущенного магазина (`docker compose up -d`) и меняют данные
+разработки: оформляют и отменяют заказы.
+
 ### Покрытие
 
 ```bash

@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   plugins: [react()],
@@ -7,5 +7,7 @@ export default defineConfig({
     // Тесты выполняются в браузерном окружении внутри Node.js.
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // e2e-тесты Playwright не должны запускаться Vitest-ом: у них свой раннер.
+    exclude: [...configDefaults.exclude, 'e2e/**'],
   },
 })

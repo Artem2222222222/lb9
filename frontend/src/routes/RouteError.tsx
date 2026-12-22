@@ -12,6 +12,10 @@ export default function RouteError() {
     message = 'Такого товара нет или он снят с продажи.'
   } else if (error instanceof ApiError) {
     message = error.message
+  } else if (isRouteErrorResponse(error) && error.status === 403) {
+    // Загрузчик раздела менеджера выбрасывает ответ 403 — показываем его здесь.
+    title = 'Нет доступа'
+    message = String(error.data)
   } else if (isRouteErrorResponse(error)) {
     title = `${error.status} ${error.statusText}`
   }

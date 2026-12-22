@@ -2,7 +2,10 @@ import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
 
 import { categoriesQuery, productQuery } from '../api/queries'
+import { meQuery } from '../auth/session'
+import AddToCartButton from '../components/AddToCartButton'
 import Breadcrumbs from '../components/Breadcrumbs'
+import ReviewForm from '../components/ReviewForm'
 import Reviews from '../components/Reviews'
 import { formatPrice } from '../lib/format'
 
@@ -12,6 +15,7 @@ export default function ProductPage() {
   // Категории уже прогреты загрузчиком корневого маршрута, поэтому дополнительный
   // запрос не уходит — данные берутся из кэша.
   const { data: categories } = useQuery(categoriesQuery())
+  const { data: me } = useQuery(meQuery())
 
   return (
     <article className="details">
@@ -27,8 +31,17 @@ export default function ProductPage() {
       <p className={product.in_stock ? 'muted' : 'error'}>
         {product.in_stock ? `В наличии: ${product.stock} шт.` : 'Нет в наличии'}
       </p>
+      <AddToCartButton product={product} />
       <p>{product.description}</p>
       <h2>Отзывы ({product.reviews_count})</h2>
+      {me ? (
+        <ReviewForm slug={slug} />
+      ) : (
+        <p className="muted">
+          <Link to={`/login?next=${encodeURIComponent(`/products/${slug}`)}`}>Войдите</Link>, чтобы
+          оставить отзыв.
+        </p>
+      )}
       <Reviews slug={slug} />
     </article>
   )

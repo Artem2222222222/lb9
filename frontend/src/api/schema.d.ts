@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/auth/me/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description «Кто я»: объект — сам пользователь, взять его больше неоткуда. */
+        get: operations["auth_me_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/register/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Открытый адрес: регистрация доступна гостю. */
+        post: operations["auth_register_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/token/": {
         parameters: {
             query?: never;
@@ -94,6 +128,31 @@ export interface paths {
         head?: never;
         /** @description Изменение количества и удаление позиции; variant различает строки товара. */
         patch: operations["cart_items_partial_update"];
+        trace?: never;
+    };
+    "/api/cart/merge/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Переносит в корзину пользователя товары гостевой корзины из браузера.
+         *
+         *     Гость держит корзину в localStorage, и при входе по JWT сигнал user_logged_in
+         *     (на нём держится слияние корзин в HTML-части) не срабатывает. Поэтому клиент
+         *     сам присылает содержимое своей корзины, а сервер переносит его одной транзакцией:
+         *     количество ограничивает add_to_cart по остатку, снятые с продажи товары
+         *     и позиции без обязательного варианта просто пропускаются.
+         */
+        post: operations["cart_merge_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/catalog/categories/": {
@@ -347,8 +406,46 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Добавление товара: DRF сам проверит, что товар существует и активен.
+         *
+         *     variant необязателен: товар без вариантов кладётся в корзину как раньше,
+         *     товар с вариантами без variant отклоняется сервисом с понятным текстом.
+         *     Поле объявлено ради схемы OpenAPI: клиент может передать вариант и телом,
+         *     и параметром ?variant= (так делают старые клиенты), поэтому существование
+         *     и принадлежность варианта проверяет variant_by_id в api.py.
+         */
+        AddItemRequest: {
+            product: number;
+            /** @default 1 */
+            quantity: number;
+            variant?: number | null;
+        };
         /** @enum {unknown} */
         BlankEnum: "";
+        /** @description Корзина целиком: позиции, количество штук и сумма. */
+        Cart: {
+            items: components["schemas"]["CartItem"][];
+            count: number;
+            /** Format: decimal */
+            total: string;
+        };
+        /** @description Позиция корзины: id, название, адрес и остаток товара берём из связанных объектов. */
+        CartItem: {
+            product_id: number;
+            name: string;
+            slug: string;
+            /** Format: uri */
+            image: string | null;
+            stock: number;
+            /** Format: decimal */
+            price: string;
+            quantity: number;
+            /** Format: decimal */
+            total: string;
+            readonly variant_id: number | null;
+            readonly variant_name: string | null;
+        };
         Category: {
             readonly id: number;
             /** Название */
@@ -357,6 +454,28 @@ export interface components {
             slug: string;
             /** Адрес в URL */
             readonly parent: string | null;
+        };
+        /**
+         * @description Данные покупателя при оформлении заказа.
+         *
+         *     Ключи validated_data совпадают с параметрами place_order. Правила вроде
+         *     «курьеру нужен адрес» проверяет не сериализатор, а сервис: он общий для
+         *     страницы, API и любого будущего входа.
+         */
+        CheckoutRequest: {
+            /** Получатель */
+            full_name: string;
+            /** Телефон */
+            phone: string;
+            /** Format: email */
+            email: string;
+            /** Доставка */
+            delivery_method: components["schemas"]["DeliveryMethodEnum"];
+            /** Адрес доставки */
+            address?: string;
+            /** Комментарий */
+            comment?: string;
+            promo_code?: string;
         };
         /**
          * @description * `pickup` - Самовывоз
@@ -405,20 +524,68 @@ export interface components {
             /** Отдел */
             department?: number | null;
         };
+        /** @description Текущий пользователь: клиенту нужны имя, почта, имя-фамилия и роль. */
+        Me: {
+            readonly id: number;
+            /**
+             * Имя пользователя
+             * @description Обязательное поле. Не более 150 символов. Только буквы, цифры и символы @/./+/-/_.
+             */
+            readonly username: string;
+            /**
+             * Адрес электронной почты
+             * Format: email
+             */
+            readonly email: string;
+            /** Имя */
+            readonly first_name: string;
+            /** Фамилия */
+            readonly last_name: string;
+            readonly is_manager: boolean;
+        };
+        /**
+         * @description Строка гостевой корзины из localStorage браузера.
+         *
+         *     product и variant — простые числа, а не PrimaryKeyRelatedField: строку снятого
+         *     с продажи товара нельзя отклонять ошибкой всего запроса, её нужно пропустить,
+         *     поэтому существование проверяет представление, а не DRF.
+         */
+        MergeLineRequest: {
+            product: number;
+            quantity: number;
+            variant?: number | null;
+        };
+        /** @description Гостевая корзина целиком: при входе переносится на сервер одним запросом. */
+        MergeRequest: {
+            items: components["schemas"]["MergeLineRequest"][];
+        };
         /**
          * @description * `card` - Банковская карта
          *     * `sbp` - СБП
          * @enum {string}
          */
         MethodEnum: "card" | "sbp";
-        /** @description Заказ целиком, только на чтение. */
+        /** @enum {unknown} */
+        NullEnum: null;
+        /**
+         * @description Заказ целиком, только на чтение.
+         *
+         *     Лаба №9 добавила два поля-подсказки для SPA, чтобы интерфейс не дублировал
+         *     автомат статусов из модели:
+         *
+         *     * ``allowed_transitions`` — какие переходы доступны менеджеру прямо сейчас
+         *       (пусто у покупателя и у заказа в конечном статусе);
+         *     * ``can_cancel`` — можно ли покупателю отменить этот заказ (правило
+         *       «только свой и только новый» живёт в модели).
+         */
         Order: {
             readonly id: number;
             /** Статус */
-            readonly status: components["schemas"]["ToStatusEnum"];
+            readonly status: components["schemas"]["OrderStatusEnum"];
             readonly status_display: string;
-            readonly payment_status: string;
-            readonly payment_url: string;
+            readonly payment_status: (components["schemas"]["PaymentStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uri */
+            readonly payment_url: string | null;
             readonly payments: components["schemas"]["Payment"][];
             /** Получатель */
             readonly full_name: string;
@@ -432,7 +599,7 @@ export interface components {
             readonly address: string;
             /** Комментарий */
             readonly comment: string;
-            readonly promo_code: string;
+            readonly promo_code: string | null;
             /**
              * Сумма товаров
              * Format: decimal
@@ -460,6 +627,8 @@ export interface components {
              * Format: date-time
              */
             readonly created_at: string;
+            readonly allowed_transitions: components["schemas"]["OrderStatusEnum"][];
+            readonly can_cancel: boolean;
         };
         /** @description Позиция заказа: имя, название варианта и цена — снимок на момент оформления. */
         OrderItem: {
@@ -480,29 +649,22 @@ export interface components {
             /** Format: decimal */
             readonly total: string;
         };
-        /** @description Позиция заказа: имя, название варианта и цена — снимок на момент оформления. */
-        OrderItemRequest: {
-            product: number;
-            /** Товар */
-            product_name: string;
-            /** Вариант */
-            variant?: number | null;
-            /** Вариант товара */
-            variant_name?: string;
-            /**
-             * Цена
-             * Format: decimal
-             */
-            price: string;
-            /** Количество */
-            quantity: number;
-        };
+        /**
+         * @description * `new` - Новый
+         *     * `paid` - Оплачен
+         *     * `confirmed` - Подтверждён
+         *     * `shipped` - Передан в доставку
+         *     * `delivered` - Доставлен
+         *     * `cancelled` - Отменён
+         * @enum {string}
+         */
+        OrderStatusEnum: "new" | "paid" | "confirmed" | "shipped" | "delivered" | "cancelled";
         /** @description Запись журнала: кто сменил статус, когда и почему. */
         OrderStatusLog: {
             /** Был */
-            from_status?: components["schemas"]["ToStatusEnum"] | components["schemas"]["BlankEnum"];
+            from_status?: components["schemas"]["OrderStatusEnum"] | components["schemas"]["BlankEnum"];
             /** Стал */
-            to_status: components["schemas"]["ToStatusEnum"];
+            to_status: components["schemas"]["OrderStatusEnum"];
             readonly changed_by: string;
             /** Комментарий */
             comment?: string;
@@ -511,15 +673,6 @@ export interface components {
              * Format: date-time
              */
             readonly created_at: string;
-        };
-        /** @description Запись журнала: кто сменил статус, когда и почему. */
-        OrderStatusLogRequest: {
-            /** Был */
-            from_status?: components["schemas"]["ToStatusEnum"] | components["schemas"]["BlankEnum"];
-            /** Стал */
-            to_status: components["schemas"]["ToStatusEnum"];
-            /** Комментарий */
-            comment?: string;
         };
         PaginatedDepartmentList: {
             /** @example 123 */
@@ -599,6 +752,16 @@ export interface components {
             hired_at?: string;
             /** Отдел */
             department?: number | null;
+        };
+        /**
+         * @description Новое количество товара в корзине; 0 удаляет позицию.
+         *
+         *     variant различает строки товара с вариантами — по той же причине,
+         *     что и в AddItemSerializer, поле объявлено здесь, а проверяется в api.py.
+         */
+        PatchedQuantityRequest: {
+            quantity?: number;
+            variant?: number | null;
         };
         Payment: {
             readonly id: number;
@@ -694,6 +857,28 @@ export interface components {
             /** Показывать в каталоге */
             is_active?: boolean;
         };
+        /** @description Регистрация покупателя: пароль пишется, но никогда не читается. */
+        Register: {
+            readonly id: number;
+            /**
+             * Имя пользователя
+             * @description Обязательное поле. Не более 150 символов. Только буквы, цифры и символы @/./+/-/_.
+             */
+            username: string;
+            /** Адрес электронной почты */
+            email: string;
+        };
+        /** @description Регистрация покупателя: пароль пишется, но никогда не читается. */
+        RegisterRequest: {
+            /**
+             * Имя пользователя
+             * @description Обязательное поле. Не более 150 символов. Только буквы, цифры и символы @/./+/-/_.
+             */
+            username: string;
+            /** Адрес электронной почты */
+            email: string;
+            password: string;
+        };
         Review: {
             readonly id: number;
             readonly author: string;
@@ -713,6 +898,17 @@ export interface components {
             /** Отзыв */
             text: string;
         };
+        /**
+         * @description Смена статуса менеджером: новый статус и комментарий.
+         *
+         *     Отмена — единственный переход, который менеджер обязан объяснить
+         *     (самостоятельное задание №3): без причины отмены заказ не отменяется,
+         *     и проверка живёт здесь, на сервере, а не только в модальном окне интерфейса.
+         */
+        StatusChangeRequest: {
+            status: components["schemas"]["OrderStatusEnum"];
+            comment?: string;
+        };
         /** @description Подсказка при опечатке: что искали и что нашлось похожего (или ничего). */
         Suggest: {
             query: string;
@@ -723,16 +919,6 @@ export interface components {
             name: string;
             slug: string;
         };
-        /**
-         * @description * `new` - Новый
-         *     * `paid` - Оплачен
-         *     * `confirmed` - Подтверждён
-         *     * `shipped` - Передан в доставку
-         *     * `delivered` - Доставлен
-         *     * `cancelled` - Отменён
-         * @enum {string}
-         */
-        ToStatusEnum: "new" | "paid" | "confirmed" | "shipped" | "delivered" | "cancelled";
         TokenObtainPair: {
             readonly access: string;
             readonly refresh: string;
@@ -756,6 +942,50 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    auth_me_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    auth_register_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["RegisterRequest"];
+                "multipart/form-data": components["schemas"]["RegisterRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Register"];
+                };
+            };
+        };
+    };
     auth_token_create: {
         parameters: {
             query?: never;
@@ -815,12 +1045,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description No response body */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Cart"];
+                };
             };
         };
     };
@@ -831,14 +1062,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddItemRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AddItemRequest"];
+                "multipart/form-data": components["schemas"]["AddItemRequest"];
+            };
+        };
         responses: {
-            /** @description No response body */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Cart"];
+                };
             };
         };
     };
@@ -871,14 +1109,46 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedQuantityRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedQuantityRequest"];
+                "multipart/form-data": components["schemas"]["PatchedQuantityRequest"];
+            };
+        };
         responses: {
-            /** @description No response body */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Cart"];
+                };
+            };
+        };
+    };
+    cart_merge_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MergeRequest"];
+                "multipart/form-data": components["schemas"]["MergeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cart"];
+                };
             };
         };
     };
@@ -1383,6 +1653,15 @@ export interface operations {
             query?: {
                 /** @description A page number within the paginated result set. */
                 page?: number;
+                /**
+                 * @description * `new` - Новый
+                 *     * `paid` - Оплачен
+                 *     * `confirmed` - Подтверждён
+                 *     * `shipped` - Передан в доставку
+                 *     * `delivered` - Доставлен
+                 *     * `cancelled` - Отменён
+                 */
+                status?: "cancelled" | "confirmed" | "delivered" | "new" | "paid" | "shipped";
             };
             header?: never;
             path?: never;
@@ -1407,7 +1686,13 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CheckoutRequest"];
+                "multipart/form-data": components["schemas"]["CheckoutRequest"];
+            };
+        };
         responses: {
             201: {
                 headers: {
@@ -1424,7 +1709,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                id: string;
+                /** @description A unique integer value identifying this заказ. */
+                id: number;
             };
             cookie?: never;
         };
@@ -1445,7 +1731,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                id: string;
+                /** @description A unique integer value identifying this заказ. */
+                id: number;
             };
             cookie?: never;
         };
@@ -1466,11 +1753,18 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                id: string;
+                /** @description A unique integer value identifying this заказ. */
+                id: number;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusChangeRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StatusChangeRequest"];
+                "multipart/form-data": components["schemas"]["StatusChangeRequest"];
+            };
+        };
         responses: {
             200: {
                 headers: {

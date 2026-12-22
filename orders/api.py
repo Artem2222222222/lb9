@@ -2,9 +2,21 @@
 
 Набор миксинов вместо ModelViewSet: у заказа есть только список, просмотр и создание.
 Методов PUT, PATCH и DELETE нет вообще — нет и риска их неправильно защитить.
+
+Лаба №9 добавила три вещи, без которых SPA не мог обойтись:
+
+* защиту от генерации схемы без пользователя (``swagger_fake_view``): при сборке
+  OpenAPI drf-spectacular вызывает get_queryset от AnonymousUser, и фильтр
+  ``user=request.user`` падал;
+* ``@extend_schema`` для действий: запрос и ответ у создания, отмены и смены
+  статуса описаны явно, поэтому у адресов есть типы;
+* ``self.get_serializer(order)`` вместо ``OrderSerializer(order)``: сериализатор
+  получает request в контексте, а без него allowed_transitions, can_cancel
+  и payment_url не знают пользователя.
 """
 
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, permissions, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -40,6 +52,9 @@ class OrderViewSet(
     filterset_fields = ["status"]
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            # Генерация схемы: у запроса нет пользователя, и фильтр по user упал бы.
+            return Order.objects.none()
         queryset = Order.objects.prefetch_related(
             "items", "history__changed_by", "payments"
         ).select_related("promo_code")
@@ -48,7 +63,8 @@ class OrderViewSet(
         # Чужой заказ отдаёт 404, как и в HTML-части: чужого заказа для покупателя не существует.
         return queryset.filter(user=self.request.user)
 
-    def create(self, request):
+    @extend_schema(request=CheckoutSerializer, responses={201: OrderSerializer})
+    def create(self, request, *args, **kwargs):
         checkout = CheckoutSerializer(data=request.data)
         checkout.is_valid(raise_exception=True)
         cart = get_cart(request)
@@ -59,16 +75,18 @@ class OrderViewSet(
         except OrderError as error:
             # Ошибка бизнес-правила — это 400 с текстом, а не 500.
             raise serializers.ValidationError({"detail": str(error)}) from error
-        return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
+        return Response(self.get_serializer(order).data, status=status.HTTP_201_CREATED)
 
+    @extend_schema(request=None, responses=OrderSerializer)
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         try:
             order = cancel_by_customer(self.get_object(), request.user)
         except OrderError as error:
             raise serializers.ValidationError({"detail": str(error)}) from error
-        return Response(OrderSerializer(order).data)
+        return Response(self.get_serializer(order).data)
 
+    @extend_schema(request=StatusChangeSerializer, responses=OrderSerializer)
     @action(
         detail=True,
         methods=["post"],
@@ -87,7 +105,7 @@ class OrderViewSet(
             )
         except OrderError as error:
             raise serializers.ValidationError({"detail": str(error)}) from error
-        return Response(OrderSerializer(order).data)
+        return Response(self.get_serializer(order).data)
 
 
 # SimpleRouter, а не DefaultRouter: под префиксом api/ уже есть корневой
