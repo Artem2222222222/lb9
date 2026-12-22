@@ -11,6 +11,9 @@ node_modules
 dist
 dist-ssr
 *.local
+# Отчёты Playwright: следы падений и HTML-отчёт не хранятся в репозитории.
+test-results
+playwright-report
 
 # Editor directories and files
 .vscode/*
